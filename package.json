@@ -14,7 +14,9 @@
     "db:migrate:pause": "wrangler d1 execute request_music --file=./migrations/0003_playback_pause.sql",
     "db:migrate:pause:local": "wrangler d1 execute request_music --local --file=./migrations/0003_playback_pause.sql",
     "db:migrate:playing": "wrangler d1 execute request_music --file=./migrations/0004_playback_playing_clients.sql",
-    "db:migrate:playing:local": "wrangler d1 execute request_music --local --file=./migrations/0004_playback_playing_clients.sql"
+    "db:migrate:playing:local": "wrangler d1 execute request_music --local --file=./migrations/0004_playback_playing_clients.sql",
+    "db:migrate:queue": "wrangler d1 execute request_music --file=./migrations/0005_playback_queue.sql",
+    "db:migrate:queue:local": "wrangler d1 execute request_music --local --file=./migrations/0005_playback_queue.sql"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260501.0",

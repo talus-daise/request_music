@@ -1,8 +1,12 @@
 import type { Env } from "../../lib/types";
 import { isValidStudentId } from "../../lib/student";
 import { extractYoutubeId, jsonResponse, sanitizeText } from "../../lib/utils";
+import { requireAdmin } from "../../lib/admin-auth";
 
 export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {
+  const denied = await requireAdmin(request, env);
+  if (denied) return denied;
+
   try {
     const requestId = Number(params.id);
     if (!Number.isInteger(requestId) || requestId <= 0) {
@@ -74,7 +78,10 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
 };
 
 
-export const onRequestDelete: PagesFunction<Env> = async ({ env, params }) => {
+export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
+  const denied = await requireAdmin(request, env);
+  if (denied) return denied;
+
   try {
     const requestId = Number(params.id);
     if (!Number.isInteger(requestId) || requestId <= 0) {

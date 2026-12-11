@@ -12,6 +12,16 @@ const listCountEl = document.getElementById('listCount');
 const editMetaEl = document.getElementById('editMeta');
 const saveBtn = document.getElementById('saveBtn');
 const deleteBtn = document.getElementById('deleteBtn');
+const notConfiguredPanel = document.getElementById('notConfiguredPanel');
+const loginPanel = document.getElementById('loginPanel');
+const loginForm = document.getElementById('loginForm');
+const loginPassword = document.getElementById('loginPassword');
+const loginMessageEl = document.getElementById('loginMessage');
+const adminUi = document.getElementById('adminUi');
+const logoutBtn = document.getElementById('logoutBtn');
+const queueListEl = document.getElementById('queueList');
+const queueMessageEl = document.getElementById('queueMessage');
+const shuffleBtn = document.getElementById('shuffleBtn');
 
 let requests = [];
 let filteredRequests = [];
@@ -81,11 +91,15 @@ editForm.addEventListener('submit', async (event) => {
     const data = await response.json();
     messageEl.textContent = data.message || data.error || '保存しました。';
 
+    if (response.status === 401) {
+      showView('login');
+      return;
+    }
     if (!response.ok) {
       return;
     }
 
-    await loadRequests();
+    await Promise.all([loadRequests(), loadQueue()]);
     selectRequest(selectedId);
   } catch (error) {
     console.error(error);
@@ -116,6 +130,10 @@ deleteBtn.addEventListener('click', async () => {
     const data = await response.json();
     messageEl.textContent = data.message || data.error || '削除しました。';
 
+    if (response.status === 401) {
+      showView('login');
+      return;
+    }
     if (!response.ok) {
       deleteBtn.disabled = false;
       saveBtn.disabled = false;
@@ -124,7 +142,7 @@ deleteBtn.addEventListener('click', async () => {
 
     selectedId = null;
     resetEditor('曲を削除しました。');
-    await loadRequests();
+    await Promise.all([loadRequests(), loadQueue()]);
   } catch (error) {
     console.error(error);
     messageEl.textContent = '削除中に通信エラーが発生しました。';
@@ -268,4 +286,178 @@ function escapeHtml(value) {
   }[char]));
 }
 
-loadRequests();
+// --- Admin gate -----------------------------------------------------------
+// The manage page is only for whoever knows the admin password (ADMIN_KEY).
+// Until the session check passes, nothing but the login form is shown.
+
+function showView(view) {
+  notConfiguredPanel.hidden = view !== 'not-configured';
+  loginPanel.hidden = view !== 'login';
+  adminUi.hidden = view !== 'admin';
+  logoutBtn.hidden = view !== 'admin';
+  statsEl.hidden = view !== 'admin';
+}
+
+async function init() {
+  try {
+    const response = await fetch('/api/admin/session');
+    const data = await response.json();
+    if (!data.configured) {
+      showView('not-configured');
+      return;
+    }
+    if (!data.authenticated) {
+      showView('login');
+      return;
+    }
+    showView('admin');
+    await Promise.all([loadRequests(), loadQueue()]);
+  } catch (error) {
+    console.error(error);
+    showView('login');
+    loginMessageEl.textContent = '通信エラーが発生しました。';
+  }
+}
+
+loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  loginMessageEl.textContent = 'ログイン中...';
+
+  try {
+    const response = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: loginPassword.value })
+    });
+    const data = await response.json();
+
+    if (!response.ok) {
+      loginMessageEl.textContent = data.error || 'ログインに失敗しました。';
+      return;
+    }
+
+    loginPassword.value = '';
+    loginMessageEl.textContent = '';
+    showView('admin');
+    await Promise.all([loadRequests(), loadQueue()]);
+  } catch (error) {
+    console.error(error);
+    loginMessageEl.textContent = '通信エラーが発生しました。';
+  }
+});
+
+logoutBtn.addEventListener('click', async () => {
+  try {
+    await fetch('/api/admin/logout', { method: 'POST' });
+  } catch (error) {
+    console.error(error);
+  }
+  showView('login');
+});
+
+// --- Playback queue -------------------------------------------------------
+
+async function loadQueue() {
+  try {
+    const response = await fetch('/api/admin/queue');
+    if (response.status === 401) {
+      showView('login');
+      return;
+    }
+    const data = await response.json();
+    if (!response.ok) {
+      queueMessageEl.textContent = data.error || '再生順の取得に失敗しました。';
+      return;
+    }
+    queueMessageEl.textContent = '';
+    renderQueue(data);
+  } catch (error) {
+    console.error(error);
+    queueMessageEl.textContent = '通信エラーが発生しました。';
+  }
+}
+
+async function queueAction(payload) {
+  queueMessageEl.textContent = '更新中...';
+  try {
+    const response = await fetch('/api/admin/queue', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (response.status === 401) {
+      showView('login');
+      return;
+    }
+    const data = await response.json();
+    if (!response.ok) {
+      queueMessageEl.textContent = data.error || '更新に失敗しました。';
+      return;
+    }
+    queueMessageEl.textContent = '';
+    renderQueue(data);
+  } catch (error) {
+    console.error(error);
+    queueMessageEl.textContent = '通信エラーが発生しました。';
+  }
+}
+
+function renderQueue(data) {
+  const rows = [];
+
+  if (data.current) {
+    rows.push(`
+      <div class="queue-row is-current">
+        <span class="queue-rank">▶</span>
+        <span class="queue-title"><b>${escapeHtml(data.current.title)}</b> <small>${escapeHtml(data.current.student_id)}</small></span>
+        <span class="queue-badge badge-current">再生中</span>
+      </div>
+    `);
+  }
+
+  (data.queue || []).forEach((song, index) => {
+    const badges = [
+      song.queue_pinned ? '<span class="queue-badge badge-pinned">割り込み予約</span>' : '',
+      song.queue_locked && !song.queue_pinned ? '<span class="queue-badge badge-locked">固定</span>' : ''
+    ].join('');
+    const releaseButton = song.queue_pinned || song.queue_locked
+      ? `<button type="button" class="mini-button" data-queue-action="unpin" data-id="${song.id}">解除</button>`
+      : '';
+
+    rows.push(`
+      <div class="queue-row${song.queue_pinned ? ' is-pinned' : ''}">
+        <span class="queue-rank">${index + 1}</span>
+        <span class="queue-title"><b>${escapeHtml(song.title)}</b> <small>${escapeHtml(song.student_id)}</small></span>
+        ${badges}
+        <span class="queue-actions">
+          <button type="button" class="mini-button" data-queue-action="pin-next" data-id="${song.id}">次に流す</button>
+          <button type="button" class="mini-button" data-queue-action="move-up" data-id="${song.id}" aria-label="上へ">↑</button>
+          <button type="button" class="mini-button" data-queue-action="move-down" data-id="${song.id}" aria-label="下へ">↓</button>
+          ${releaseButton}
+        </span>
+      </div>
+    `);
+  });
+
+  queueListEl.innerHTML = rows.length > 0
+    ? rows.join('')
+    : '<p class="queue-empty">未再生の曲はありません。</p>';
+
+  queueListEl.querySelectorAll('[data-queue-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const requestId = Number(button.getAttribute('data-id'));
+      const action = button.getAttribute('data-queue-action');
+      if (action === 'move-up' || action === 'move-down') {
+        queueAction({ action: 'move', request_id: requestId, direction: action === 'move-up' ? 'up' : 'down' });
+      } else {
+        queueAction({ action, request_id: requestId });
+      }
+    });
+  });
+}
+
+shuffleBtn.addEventListener('click', () => {
+  queueAction({ action: 'shuffle' });
+});
+
+init();

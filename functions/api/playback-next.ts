@@ -1,5 +1,6 @@
 import type { Env } from "../lib/types";
-import { getPlaybackState, MAX_PLAY_SECONDS, selectRandomSong, serializePlaybackState } from "../lib/playback";
+import { getPlaybackState, MAX_PLAY_SECONDS, serializePlaybackState } from "../lib/playback";
+import { ensureQueue, selectNextFromQueue } from "../lib/queue";
 import { jsonResponse } from "../lib/utils";
 
 async function markPlayed(env: Env, requestId: number | null): Promise<void> {
@@ -32,6 +33,8 @@ async function markPlayed(env: Env, requestId: number | null): Promise<void> {
        SET played = 1,
            played_today = 1,
            play_count = play_count + 1,
+           queue_pinned = 0,
+           queue_locked = 0,
            last_played_at = datetime('now')
        WHERE id = ?1
          AND played = 0`
@@ -87,9 +90,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       finishedRequestId = state.request_id;
     }
 
+    // The queue columns must exist before markPlayed touches them, and the
+    // next track is the head of the pre-decided queue. The track that just
+    // finished is excluded from this one selection: if it could not be
+    // marked as played (same student already played today), it stays in the
+    // queue for later instead of immediately replaying.
+    await ensureQueue(env);
     await markPlayed(env, finishedRequestId);
 
-    const { song, error } = await selectRandomSong(env);
+    const { song, error } = await selectNextFromQueue(env, finishedRequestId);
 
     if (!song) {
       await env.DB.prepare(
