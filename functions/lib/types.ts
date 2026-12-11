@@ -14,6 +14,11 @@ export interface RequestRecord {
   played_today: number;
   play_count: number;
   last_played_at: string | null;
+  // Playback queue columns (migration 0005). Optional because rows fetched
+  // before ensureQueue() has run may not carry them.
+  queue_order?: number | null;
+  queue_pinned?: number;
+  queue_locked?: number;
 }
 
 export interface PlaybackStateRecord {

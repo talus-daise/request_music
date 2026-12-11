@@ -1,6 +1,7 @@
 import type { Env } from "../lib/types";
 import { isValidStudentId } from "../lib/student";
 import { extractYoutubeId, jsonResponse, sanitizeText } from "../lib/utils";
+import { reshuffleQueue } from "../lib/queue";
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   try {
@@ -50,6 +51,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
          VALUES (?1, ?2, ?3)`
       ).bind(studentId, ip, ua)
     ]);
+
+    // A new request joins the playback queue: reshuffle the free slots so
+    // the order is re-randomized (pinned/locked songs keep their place).
+    // The submission itself already succeeded, so a reshuffle failure must
+    // not turn it into an error.
+    try {
+      await reshuffleQueue(env);
+    } catch (error) {
+      console.error("Failed to reshuffle playback queue after request", error);
+    }
 
     return jsonResponse({ ok: true, message: "投稿完了" }, 201);
   } catch {

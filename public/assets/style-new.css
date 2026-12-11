@@ -627,3 +627,136 @@ h2 {
     grid-template-columns: 1fr;
   }
 }
+
+/* Manage page only: admin gate + playback queue. Everything below is scoped
+   under .manage-page so the request page (which shares this stylesheet)
+   keeps its exact current look. */
+.manage-page [hidden] {
+  display: none !important;
+}
+
+.manage-page .admin-gate {
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.manage-page .admin-gate p {
+  color: var(--muted);
+  line-height: 1.8;
+}
+
+.manage-page .admin-login-form {
+  display: grid;
+  gap: 14px;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.manage-page .queue-panel {
+  margin-bottom: 24px;
+}
+
+.manage-page .queue-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.manage-page .queue-message {
+  min-height: 1.4em;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.manage-page .queue-list {
+  display: grid;
+  gap: 8px;
+}
+
+.manage-page .queue-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-strong);
+}
+
+.manage-page .queue-row.is-current {
+  border-color: rgba(15, 139, 95, 0.45);
+  background: rgba(15, 139, 95, 0.08);
+}
+
+.manage-page .queue-row.is-pinned {
+  border-color: rgba(0, 94, 203, 0.45);
+  background: var(--accent-soft);
+}
+
+.manage-page .queue-rank {
+  min-width: 2em;
+  text-align: center;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.manage-page .queue-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.manage-page .queue-title small {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.manage-page .queue-badge {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.manage-page .badge-current {
+  color: #fff;
+  background: var(--success);
+}
+
+.manage-page .badge-pinned {
+  color: #fff;
+  background: var(--accent);
+}
+
+.manage-page .badge-locked {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.manage-page .queue-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.manage-page .queue-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .manage-page .queue-row {
+    flex-wrap: wrap;
+  }
+
+  .manage-page .queue-actions {
+    width: 100%;
+  }
+}

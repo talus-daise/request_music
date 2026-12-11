@@ -27,6 +27,7 @@ npm run db:migrate
 npm run db:migrate:playback
 npm run db:migrate:pause
 npm run db:migrate:playing
+npm run db:migrate:queue
 ```
 
 ### ローカル開発
@@ -43,7 +44,7 @@ npm run dev
 
 - `POST /api/request`: 投稿
 - `GET /api/requests?unplayedOnly=1`: 投稿一覧 + 統計
-- `GET /api/random-song`: 重み付きランダム選曲
+- `GET /api/random-song`: 再生キューの先頭曲（レガシー。選曲は事前に決めた再生順どおり）
 - `GET /api/playback-state`: 全デバイス共通の現在再生状態
 - `POST /api/playback-next`: 現在曲を再生済みにして次曲を全デバイスへ配信
 - `POST /api/playback-duration`: YouTubeから取得した曲の長さを共有状態へ反映（最大5分）
@@ -54,6 +55,9 @@ npm run dev
 - `POST /api/song-played`: 再生済み更新
 - `GET /api/history`: 再生履歴
 - `POST /api/admin-reset`: 管理用リセット (`x-admin-key` 必須)
+- `POST /api/admin/login` / `POST /api/admin/logout` / `GET /api/admin/session`: 管理者ログイン（パスワードは `ADMIN_KEY`）
+- `GET /api/admin/queue` / `POST /api/admin/queue`: 再生順の取得と調整（管理者ログイン必須）
+- `PUT /api/requests/:id` / `DELETE /api/requests/:id`: 曲の編集・削除（管理者ログイン必須）
 
 ## 再生ページの同期設計
 
@@ -68,9 +72,17 @@ npm run dev
 
 既知の制限：リセットが発動するのは「誰も再生していない」状態が10秒続いた時点なので、その時点で曲の残り時間が10秒を切っていると、リセットより先にタイマー側の終了処理が走り、誰も聴いていなくても「再生済み」になる場合があります。発生条件が限られるため、現状では許容しています。
 
-## Weighted Random の設計
+## 再生順（キュー）の設計
 
-`GET /api/random-song` は未再生曲から候補を取り、次の重みを掛け合わせて抽選します。
+流れる順番は、その場で抽選するのではなく事前に決まっています。未再生曲はすべて再生キューに入っていて、曲が終わるとキューの先頭から順に再生されます。
+
+- 新しい曲が投稿されるたび、固定されていない曲の並びが公平性の重み（下記）でシャッフルし直されます。投稿した曲もそのシャッフルに含まれます。
+- 管理画面の「次に流す」は割り込み予約です。予約した曲はキューの先頭ブロックに入り、複数予約した場合は予約した順（FIFO）に流れます。シャッフルでは動きません。
+- 管理画面の ↑ / ↓ で手動調整した曲は「固定」され、シャッフルでは動きません。「解除」で通常のランダム枠に戻ります。
+- 再生中の曲はキューの選択対象から外れ、管理画面では「再生中」として別に表示されます。
+- 誰も再生していなくてリセットされた曲は再生済みにならず、キューに残ります。その曲がキュー先頭にいれば、次に再生を開始したときに再び選ばれることがあります。
+
+シャッフルの重みは次の要素を掛け合わせたものです（投稿が少ない人・今日まだ流れていない人・直近で流れていない人の曲が前に来やすくなります）。
 
 - `base = 1 / 投稿者の総投稿数`
 - `todayFactor = 1 / (1 + 今日の再生回数 * 1.2)`
@@ -79,7 +91,16 @@ npm run dev
 
 `weight = base * todayFactor * recentFactor * replayFactor`
 
-これにより、投稿が少ない人・今日まだ流れていない人・直近で流れていない人の曲が優先されます。
+キュー用のカラムはマイグレーション `0005_playback_queue.sql`（`npm run db:migrate:queue`）で追加できますが、未適用でもAPI側が自動で追加します。
+
+## 管理者パスワード
+
+管理画面（`/manage/`）は、パスワードを知っている管理者だけが入れます。パスワードは環境変数 `ADMIN_KEY` です。
+
+1. Cloudflare Pages のプロジェクト設定で、環境変数（シークレット推奨）`ADMIN_KEY` に管理者パスワードを設定する
+2. デプロイし直す（環境変数の変更は再デプロイで反映されます）
+
+`ADMIN_KEY` が未設定の間は、管理画面と管理系APIは使えません（fail-closed）。投稿ページと再生ページはパスワードなしで今まで通り使えます。ログイン失敗は同一IPで10分間に10回までで、それを超えるとしばらくログインできません。`ADMIN_KEY` を変更すると、ログイン済みのセッションはすべて無効になります。
 
 ## セキュリティ実装
 
