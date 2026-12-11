@@ -53,62 +53,50 @@ body {
   font-size: clamp(1.8rem, 3vw, 2.5rem);
 }
 
-.info-overlay {
-  position: absolute;
-  top: 20px;
-  right: 20px;
+/* Slim always-on bar along the bottom edge. The video stays full-screen
+   underneath it (no resize, no layout shift). Right padding leaves room
+   for the next-drawer toggle in the bottom-right corner so the countdown
+   is never hidden behind it; the drawer (z-index 60) stays in front. */
+.info-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 50;
-  width: min(320px, calc(100vw - 32px));
-  padding: 22px;
-  border: 1px solid var(--player-line);
-  border-radius: 22px;
-  background: var(--player-card);
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 96px 0 16px;
+  border-top: 1px solid var(--player-line);
+  background: rgba(7, 14, 27, 0.72);
   backdrop-filter: blur(16px);
-  box-shadow: 0 22px 42px rgba(0, 0, 0, 0.35);
 }
 
-.overlay-eyebrow {
-  color: var(--player-accent);
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.overlay-title {
-  margin-top: 8px;
-  font-size: 1.15rem;
-  font-weight: 700;
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.info-bar-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.95rem;
+  font-weight: 700;
 }
 
-.overlay-block {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.overlay-label {
+.info-bar-requester {
+  flex: none;
   color: var(--player-muted);
-  font-size: 0.82rem;
-}
-
-.overlay-value {
-  margin-top: 4px;
-  font-size: 1rem;
+  font-size: 0.85rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.overlay-countdown {
-  margin-top: 16px;
+.info-bar-countdown {
+  flex: none;
   color: var(--player-accent);
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 800;
-  text-align: right;
+  white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
@@ -255,12 +243,13 @@ body {
 }
 
 @media (max-width: 640px) {
-  .info-overlay {
-    top: auto;
-    right: 12px;
-    bottom: 12px;
-    left: 12px;
-    width: auto;
+  .info-bar {
+    gap: 10px;
+    padding-left: 12px;
+  }
+
+  .info-bar-requester {
+    font-size: 0.78rem;
   }
 
   .modal-actions {

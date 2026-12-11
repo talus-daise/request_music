@@ -123,7 +123,7 @@ window.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    nowEl.textContent = `${isPausedState(state) ? '一時停止中' : '再生中'}: ${state.title}`;
+    nowEl.textContent = isPausedState(state) ? `一時停止中: ${state.title}` : `♪ ${state.title}`;
     requesterEl.textContent = state.student_id || '--';
     updateCountdownText(getRemainingSeconds());
   }
