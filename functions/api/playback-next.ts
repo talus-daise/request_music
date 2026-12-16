@@ -1,6 +1,6 @@
 import type { Env } from "../lib/types";
 import { getPlaybackState, MAX_PLAY_SECONDS, serializePlaybackState } from "../lib/playback";
-import { ensureQueue, selectNextFromQueue } from "../lib/queue";
+import { demotePlayedToday, ensureQueue, selectNextFromQueue } from "../lib/queue";
 import { jsonResponse } from "../lib/utils";
 
 async function markPlayed(env: Env, requestId: number | null): Promise<void> {
@@ -97,6 +97,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     // queue for later instead of immediately replaying.
     await ensureQueue(env);
     await markPlayed(env, finishedRequestId);
+
+    // Push free songs by students already played today (including the one
+    // that just finished) behind the other free songs, so the same student
+    // does not play twice in a day while others are waiting. Pinned/locked
+    // songs keep their place, so an admin reservation still wins.
+    await demotePlayedToday(env);
 
     const { song, error } = await selectNextFromQueue(env, finishedRequestId);
 

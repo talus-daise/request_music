@@ -12,6 +12,12 @@ import type { Env, RequestRecord } from "./types";
 // - Pinned requests are "interrupt reservations" (like karaoke): they form
 //   a FIFO block at the head of the queue and never move during a reshuffle.
 // - Locked requests were moved by hand; a reshuffle keeps their slot.
+// - Songs by students who already had a song played today are demoted
+//   behind the other free songs whenever the queue is shuffled, and right
+//   after a track finishes, so the same student does not play twice in a
+//   day while other students are still waiting. This is a soft preference:
+//   pinned/locked songs always keep their place, and if only demoted songs
+//   remain they simply play in queue order instead of stopping playback.
 
 export interface QueueRecord extends RequestRecord {
   queue_order: number | null;
@@ -83,6 +89,57 @@ async function weightedShuffle(env: Env, songs: QueueRecord[]): Promise<QueueRec
     .map((entry) => entry.song);
 }
 
+// Students who already had a song played today (JST). last_played_at is
+// stamped when a song is selected, so the student currently playing counts
+// too; play_history covers songs that finished earlier today.
+export async function getPlayedTodayStudentIds(env: Env): Promise<Set<string>> {
+  const result = await env.DB.prepare(
+    `SELECT DISTINCT student_id
+     FROM requests
+     WHERE last_played_at IS NOT NULL
+       AND date(datetime(last_played_at, '+9 hours')) = date(datetime('now', '+9 hours'))
+
+     UNION
+
+     SELECT DISTINCT r.student_id
+     FROM play_history ph
+     JOIN requests r ON r.id = ph.request_id
+     WHERE date(datetime(ph.played_at, '+9 hours')) = date(datetime('now', '+9 hours'))`
+  ).all<{ student_id: string }>();
+  return new Set((result.results ?? []).map((row) => row.student_id));
+}
+
+// Split songs into those by students not yet played today ("fresh") and
+// those by students already played today ("demoted"), preserving the
+// relative order inside each group.
+function partitionByPlayedToday(
+  songs: QueueRecord[],
+  playedTodayIds: Set<string>
+): { fresh: QueueRecord[]; demoted: QueueRecord[] } {
+  const fresh: QueueRecord[] = [];
+  const demoted: QueueRecord[] = [];
+  for (const song of songs) {
+    if (playedTodayIds.has(song.student_id)) {
+      demoted.push(song);
+    } else {
+      fresh.push(song);
+    }
+  }
+  return { fresh, demoted };
+}
+
+// Fairness-weighted shuffle that also keeps demoted songs (students already
+// played today) behind all fresh songs.
+async function weightedShuffleWithDemotion(env: Env, songs: QueueRecord[]): Promise<QueueRecord[]> {
+  const playedTodayIds = await getPlayedTodayStudentIds(env);
+  const { fresh, demoted } = partitionByPlayedToday(songs, playedTodayIds);
+  const [shuffledFresh, shuffledDemoted] = await Promise.all([
+    weightedShuffle(env, fresh),
+    weightedShuffle(env, demoted)
+  ]);
+  return [...shuffledFresh, ...shuffledDemoted];
+}
+
 export async function ensureQueue(env: Env): Promise<void> {
   // Databases created before the queue existed lack these columns. Adding
   // them here keeps existing databases working even before migration 0005
@@ -108,8 +165,9 @@ export async function ensureQueue(env: Env): Promise<void> {
 
   if (unordered.length === unplayed.length) {
     // First run after the queue was introduced: give the whole backlog a
-    // fairness-weighted random order.
-    const shuffled = await weightedShuffle(env, unplayed);
+    // fairness-weighted random order, with students already played today
+    // demoted behind the rest.
+    const shuffled = await weightedShuffleWithDemotion(env, unplayed);
     await env.DB.batch(
       shuffled.map((song, index) =>
         env.DB.prepare(`UPDATE requests SET queue_order = ?1 WHERE id = ?2`).bind(index + 1, song.id)
@@ -149,29 +207,63 @@ export async function getQueue(env: Env): Promise<{ current: QueueRecord | null;
   return { current, queue };
 }
 
-// Reshuffle the free slots: pinned and locked songs keep their exact slot,
-// the remaining songs are dealt into the remaining slots in fairness-
-// weighted random order. The currently playing track is left alone.
-export async function reshuffleQueue(env: Env): Promise<void> {
-  await ensureQueue(env);
+// The free pool: unplayed songs that a reshuffle may move, in queue order.
+// Pinned and locked songs keep their exact slot, and the currently playing
+// track is left alone.
+async function loadFreePool(env: Env): Promise<QueueRecord[]> {
   const currentId = await getCurrentRequestId(env);
-
   const result = await env.DB.prepare(
     `SELECT * FROM requests WHERE played = 0 ORDER BY ${QUEUE_ORDER_BY}`
   ).all<QueueRecord>();
-  const free = (result.results ?? []).filter(
+  return (result.results ?? []).filter(
     (song) => song.id !== currentId && Number(song.queue_pinned) === 0 && Number(song.queue_locked) === 0
   );
+}
+
+// Deal songs into the free pool's existing slots, in the given order.
+async function assignFreeSlots(env: Env, free: QueueRecord[], ordered: QueueRecord[]): Promise<void> {
+  const slots = free.map((song) => Number(song.queue_order)).sort((a, b) => a - b);
+  const updates = ordered
+    .map((song, index) => ({ song, slot: slots[index] }))
+    .filter(({ song, slot }) => Number(song.queue_order) !== slot)
+    .map(({ song, slot }) =>
+      env.DB.prepare(`UPDATE requests SET queue_order = ?1 WHERE id = ?2`).bind(slot, song.id)
+    );
+  if (updates.length > 0) {
+    await env.DB.batch(updates);
+  }
+}
+
+// Reshuffle the free slots: pinned and locked songs keep their exact slot,
+// the remaining songs are dealt into the remaining slots in fairness-
+// weighted random order, with students already played today demoted behind
+// the rest. The currently playing track is left alone.
+export async function reshuffleQueue(env: Env): Promise<void> {
+  await ensureQueue(env);
+  const free = await loadFreePool(env);
   if (free.length <= 1) return;
 
-  const slots = free.map((song) => Number(song.queue_order)).sort((a, b) => a - b);
-  const shuffled = await weightedShuffle(env, free);
+  const shuffled = await weightedShuffleWithDemotion(env, free);
+  await assignFreeSlots(env, free, shuffled);
+}
 
-  await env.DB.batch(
-    shuffled.map((song, index) =>
-      env.DB.prepare(`UPDATE requests SET queue_order = ?1 WHERE id = ?2`).bind(slots[index], song.id)
-    )
-  );
+// Move free songs by students already played today behind all other free
+// songs, keeping the relative order inside each group. Called right before
+// selecting the next track so a student whose song just finished does not
+// immediately play again while other students are still waiting. Pinned and
+// locked songs are untouched, so an admin reservation still wins.
+export async function demotePlayedToday(env: Env): Promise<void> {
+  await ensureQueue(env);
+  const free = await loadFreePool(env);
+  if (free.length <= 1) return;
+
+  const playedTodayIds = await getPlayedTodayStudentIds(env);
+  if (playedTodayIds.size === 0) return;
+
+  const { fresh, demoted } = partitionByPlayedToday(free, playedTodayIds);
+  if (fresh.length === 0 || demoted.length === 0) return;
+
+  await assignFreeSlots(env, free, [...fresh, ...demoted]);
 }
 
 // Interrupt reservation: the song joins the pinned block at the head of the
@@ -224,9 +316,10 @@ export async function moveInQueue(env: Env, requestId: number, direction: "up" |
   ]);
 }
 
-// The next track is simply the head of the queue. Fairness is handled when
-// the queue is shuffled, not at selection time, so there is no same-day
-// exclusion or cooldown here anymore: the queue order is the truth.
+// The next track is simply the head of the queue. Fairness is handled by
+// the shuffle weights and by demotePlayedToday running before selection,
+// not by excluding anyone here: if only demoted songs remain, the head of
+// the queue still plays instead of stopping playback.
 export async function selectNextFromQueue(
   env: Env,
   excludeRequestId: number | null
